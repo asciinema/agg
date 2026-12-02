@@ -1277,7 +1277,7 @@ impl Renderer for SwashRenderer {
         }
 
         for cell in &cells {
-            if cell.ch != ' '
+            if !matches!(cell.ch, ' ' | '\u{a0}')
                 && !self.paint_powerline_symbol(
                     &mut buf,
                     cell.ch,

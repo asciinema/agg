@@ -356,7 +356,10 @@ impl<'a> ResvgRenderer<'a> {
             let mut col = 0;
 
             for cell in line.cells() {
-                let ch = cell.char();
+                let ch = match cell.char() {
+                    '\u{a0}' => ' ',
+                    ch => ch,
+                };
                 let pen = cell.pen();
                 let cell_width = cell.width() as usize;
 
