@@ -14,7 +14,6 @@ use crate::terminal::Snapshot;
 use crate::theme::Theme;
 
 type GlyphCache = HashMap<(bool, bool), HashMap<String, Option<Vec<PositionedGlyph>>>>;
-type FontFace = (String, bool, bool);
 
 const POWERLINE_NUDGE: f64 = 0.02;
 const POWERLINE_SAMPLES: usize = 4;
@@ -77,7 +76,7 @@ pub struct SwashRenderer {
     font_db: fontdb::Database,
     scale_context: ScaleContext,
     glyph_cache: GlyphCache,
-    font_id_cache: HashMap<FontFace, Option<fontdb::ID>>,
+    font_id_cache: HashMap<(bool, bool), Vec<fontdb::ID>>,
     bold_is_bright: bool,
     hinting: bool,
 }
@@ -198,17 +197,39 @@ impl SwashRenderer {
         }
     }
 
-    fn get_font_id(&mut self, name: &str, bold: bool, italic: bool) -> &Option<fontdb::ID> {
-        self.font_id_cache
-            .entry((name.to_owned(), bold, italic))
-            .or_insert_with(|| {
-                get_font_id(
+    fn configured_font_ids(&mut self, bold: bool, italic: bool) -> &[fontdb::ID] {
+        self.font_id_cache.entry((bold, italic)).or_insert_with(|| {
+            let mut ids = Vec::new();
+            for family in &self.font_families {
+                let Some(primary) = get_font_id(
                     &self.font_db,
-                    &[name],
+                    &[family],
                     font_weight(bold),
                     font_style(italic),
                 )
-            })
+                .and_then(|id| self.font_db.face(id)) else {
+                    continue;
+                };
+
+                ids.push(primary.id);
+                // A family can contain both bitmap and COLRv1 faces with
+                // identical style attributes. Try its other faces before
+                // moving on to another configured family.
+                ids.extend(
+                    self.font_db
+                        .faces()
+                        .filter(|face| {
+                            face.id != primary.id
+                                && face.weight == primary.weight
+                                && face.style == primary.style
+                                && face.stretch == primary.stretch
+                                && face.families.iter().any(|(name, _)| name == family)
+                        })
+                        .map(|face| face.id),
+                );
+            }
+            ids
+        })
     }
 
     fn ensure_glyphs(&mut self, contents: &str, bold: bool, italic: bool) {
@@ -221,22 +242,34 @@ impl SwashRenderer {
             return;
         }
 
+        // Some fonts give NBSP a visible marker. Use a blank base glyph for
+        // shaping while retaining any marks attached to the cell.
+        let normalized;
+        let shaping_text = if let Some(marks) = contents.strip_prefix('\u{a0}') {
+            normalized = format!(" {marks}");
+            &normalized
+        } else {
+            contents
+        };
+
         // A face can cover every component of an emoji sequence while lacking
         // the composed glyph. Prefer a ligature when another face provides it.
-        let prefer_ligature = contents.contains(['\u{200d}', '\u{20e3}']);
+        let prefer_ligature = shaping_text.contains(['\u{200d}', '\u{20e3}']);
         let glyphs = self
-            .rasterize_cluster(contents, bold, italic, prefer_ligature)
+            .rasterize_cluster(shaping_text, bold, italic, prefer_ligature)
             .or_else(|| {
-                prefer_ligature.then(|| self.rasterize_cluster(contents, bold, italic, false))?
+                prefer_ligature
+                    .then(|| self.rasterize_cluster(shaping_text, bold, italic, false))?
             })
             .or_else(|| {
                 // Preserve visible base text if no face covers a whole cluster.
-                let base_len = contents.chars().next()?.len_utf8();
-                if base_len == contents.len() {
+                let base = shaping_text.chars().next()?;
+                let base_len = base.len_utf8();
+                if base == ' ' || base_len == shaping_text.len() {
                     return None;
                 }
 
-                self.rasterize_cluster(&contents[..base_len], bold, italic, false)
+                self.rasterize_cluster(&shaping_text[..base_len], bold, italic, false)
             });
         self.glyph_cache
             .entry(style)
@@ -295,14 +328,11 @@ impl SwashRenderer {
         require_ligature: bool,
         tried_font_ids: &mut HashSet<fontdb::ID>,
     ) -> Option<Vec<PositionedGlyph>> {
-        let families = self.font_families.clone();
-
-        for name in &families {
-            let Some(font_id) = *self.get_font_id(name, bold, italic) else {
+        let font_ids = self.configured_font_ids(bold, italic).to_vec();
+        for font_id in font_ids {
+            if !tried_font_ids.insert(font_id) {
                 continue;
-            };
-
-            tried_font_ids.insert(font_id);
+            }
 
             if let Some(glyph) = self.rasterize_font_glyph(font_id, contents, require_ligature) {
                 return Some(glyph);

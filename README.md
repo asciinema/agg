@@ -55,17 +55,20 @@ sequences such as 👩‍💻 and 🐻‍❄️. Terminal cell widths determine 
 text starts, independently of the font's glyph advances.
 
 A standalone non-breaking space (`U+00A0`) renders as one blank cell in both
-backends, with its background, underline, and cursor styling. A non-breaking
-space followed by a combining mark is shaped as a complete cluster.
+backends, with its background, underline, and cursor styling. Both renderers
+shape combining marks attached to a non-breaking space. Swash uses the
+ordinary space glyph as the base to suppress visible whitespace markers.
 
 From this checkout, try
 `--font-dir fonts --font-family "JetBrains Mono,Noto Sans CJK JP,Noto Color Emoji"`
 for Latin text, wide CJK characters, and color emoji. Rendering depends on the
 fonts' glyph and shaping support. Font fallback can differ by backend, and a
-font without an emoji ligature may render its components. Swash falls back to
-the base glyph when it cannot render the whole cluster and needs a bitmap or
-COLRv0 font for color emoji. Shaping is per cell, so ligatures and contextual
-shaping cannot span terminal cells.
+font without an emoji ligature may render its components. Swash tries
+matching faces within the configured family before moving to the next
+family. For example, it can use the bitmap Noto Color Emoji face when the
+COLRv1 face of the same family cannot render a glyph. Swash falls back to
+the base glyph when it cannot render the whole cluster. Shaping is per cell,
+so ligatures and contextual shaping cannot span terminal cells.
 
 ## Building
 
@@ -153,25 +156,50 @@ Run only the GIF integration tests with `cargo test --locked --test e2e`.
 These tests decode GIF output from both backends and check glyph appearance,
 terminal column positions, and standalone non-breaking-space styling.
 
-To compare the renderers visually from PowerShell, generate both GIFs from
-the same cast:
+To compare the renderers visually, run this entire PowerShell block from the
+repository root. Each `agg` invocation writes one GIF. The example runs both
+renderers with the repository fonts and with only the bitmap Noto Color Emoji
+face in the supplied font directory, producing four GIFs.
 
 ```powershell
-$cast = @'
+cargo build --release --locked
+if ($LASTEXITCODE -ne 0) { throw 'agg build failed' }
+
+$repo = (Get-Location).Path
+$agg = Join-Path $repo 'target/release/agg.exe'
+$out = Join-Path $repo ('target/rendering-check-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $out -ErrorAction Stop | Out-Null
+$cast = Join-Path $out 'rendering-check.cast'
+@'
 {"version":2,"width":26,"height":2}
 [0,"o","\u001b[?25lASCII \u65e5 e\u0301 \ud83d\udc69\u200d\ud83d\udcbb \ud83d\udc3b\u200d\u2744\ufe0f\r\n\u001b[48;2;0;255;0m\u00a0\u001b[0mX\u001b[48;2;0;255;0m \u001b[0m\u001b[4m\u00a0 \u001b[0m\u00a0\u0301"]
-'@
-Set-Content -Path rendering-check.cast -Value $cast -Encoding ascii
-foreach ($renderer in 'swash', 'resvg') {
-    cargo run --release --locked -- --renderer $renderer --font-dir fonts `
-        --font-family 'JetBrains Mono,Noto Sans CJK JP,Noto Color Emoji' `
-        --font-size 30 rendering-check.cast "rendering-check-$renderer.gif"
+'@ | Set-Content -LiteralPath $cast -Encoding ascii -ErrorAction Stop
+
+$fonts = Join-Path $repo 'fonts'
+$bitmap = Join-Path $out 'bitmap-fonts'
+New-Item -ItemType Directory -Path $bitmap -ErrorAction Stop | Out-Null
+foreach ($file in 'JetBrainsMono-Regular.ttf', 'NotoSansCJKjp-Regular.otf', 'NotoColorEmoji.ttf') {
+    Copy-Item -LiteralPath (Join-Path $fonts $file) -Destination $bitmap -ErrorAction Stop
+}
+
+$fontDirs = [ordered]@{ standard = $fonts; bitmap = $bitmap }
+$family = 'JetBrains Mono,Noto Sans CJK JP,Noto Color Emoji'
+foreach ($variant in $fontDirs.Keys) {
+    $fontDir = $fontDirs[$variant]
+    foreach ($renderer in 'swash', 'resvg') {
+        $gif = Join-Path $out "$variant-$renderer.gif"
+        & $agg "--renderer=$renderer" "--font-dir=$fontDir" "--font-family=$family" '--font-size=24' $cast $gif
+        if ($LASTEXITCODE -ne 0) { throw "agg failed for $variant/$renderer" }
+        Write-Output $gif
+    }
 }
 ```
 
 The first row should show a wide CJK character, an accented letter, and two
 composed emoji. In the second row, `X` should sit between two equally blank
 green cells, followed by two underlined blank cells and a visible accent.
+Swash may log a COLRv1 fallback warning when using the repository fonts.
+Save any GIFs you want to keep outside `target` before running `cargo clean`.
 
 If you'd like to propose or submit any changes, please read the
 [contribution guidelines](CONTRIBUTING.md) first.
