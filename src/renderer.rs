@@ -780,6 +780,48 @@ mod tests {
     }
 
     #[test]
+    fn swash_shapes_an_accent_on_a_non_breaking_space_without_a_space_marker() {
+        let render_cell = |text| {
+            render(
+                &mut swash(settings_without_symbol_fallback()),
+                lines_for(text),
+                None,
+            )
+        };
+        let ordinary_space = render_cell(" \u{301}");
+        let non_breaking_space = render_cell("\u{a0}\u{301}");
+
+        assert!(cell_rgb_pixels(&ordinary_space, 0, 0).any(|pixel| rgb_distance(pixel, BG) > 30));
+        assert_images_equal(&non_breaking_space, &ordinary_space);
+    }
+
+    #[test]
+    fn swash_prefers_renderable_faces_in_the_same_emoji_family() {
+        let colrv1 = include_bytes!("../fonts/NotoColorEmoji-COLRv1.ttf");
+        let bitmap = include_bytes!("../fonts/NotoColorEmoji.ttf");
+        let mono = include_bytes!("../fonts/NotoEmoji-Regular.ttf");
+
+        let render_with_faces = |faces: &[&[u8]]| {
+            let mut settings = settings_without_symbol_fallback();
+            settings
+                .font_families
+                .extend(["Noto Color Emoji".to_owned(), "Noto Emoji".to_owned()]);
+            for face in faces {
+                settings.font_db.load_font_data(face.to_vec());
+            }
+
+            render(&mut swash(settings), lines_for("😀👩‍💻🐻‍❄️"), None)
+        };
+
+        let expected = render_with_faces(&[bitmap, mono]);
+        let actual = render_with_faces(&[colrv1, mono, bitmap]);
+        for col in [0, 2] {
+            assert_color_emoji_rendered(&expected, col, 0, 2);
+        }
+        assert_images_equal(&actual, &expected);
+    }
+
+    #[test]
     fn swash_falls_back_from_unrenderable_color_emoji_glyphs() {
         let Ok(colrv1_font) = std::fs::read("fonts/NotoColorEmoji-COLRv1.ttf") else {
             return;
@@ -849,10 +891,13 @@ mod tests {
 
     fn render<R: Renderer>(
         renderer: &mut R,
-        lines: Vec<avt::Line>,
+        lines: Vec<avt::Row>,
         cursor: Option<(usize, usize)>,
     ) -> ImgVec<RGBA8> {
-        renderer.render(&Snapshot { lines, cursor })
+        renderer.render(&Snapshot {
+            rows: lines,
+            cursor,
+        })
     }
 
     fn settings(bold_is_bright: bool) -> Settings {
@@ -920,16 +965,16 @@ mod tests {
             .unwrap()
     }
 
-    fn terminal_lines() -> Vec<avt::Line> {
+    fn terminal_lines() -> Vec<avt::Row> {
         lines_for(SEED)
     }
 
-    fn lines_for(input: &str) -> Vec<avt::Line> {
+    fn lines_for(input: &str) -> Vec<avt::Row> {
         let mut terminal = avt::Terminal::new(COLS, ROWS).unwrap();
 
         terminal.feed(input);
 
-        terminal.screen().visible_lines().cloned().collect()
+        terminal.screen().visible_rows().cloned().collect()
     }
 
     fn cell_pixel(
@@ -1137,11 +1182,8 @@ mod tests {
         );
     }
 
-    // Apple Color Emoji ships with macOS and its exact pixels drift between OS
-    // versions, so we can't pin a hue. A saturated pixel anywhere in the cell is
-    // enough to prove the color-emoji path reached us, as opposed to a
-    // monochrome-outline fallback or a missing glyph.
-    #[cfg(target_os = "macos")]
+    // A saturated pixel distinguishes these color glyphs from monochrome
+    // fallback without depending on the font version's exact palette.
     fn assert_color_emoji_rendered(image: &ImgVec<RGBA8>, col: usize, row: usize, width: usize) {
         let saturated = cell_rgba_pixels(image, col, row, 0.0, width as f64).any(|px| {
             let max = px.r.max(px.g).max(px.b) as i16;

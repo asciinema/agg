@@ -23,6 +23,7 @@ dependencies = [
  "log",
  "resvg",
  "rgb",
+ "rustybuzz",
  "serde",
  "serde_json",
  "shellexpand",
@@ -109,10 +110,10 @@ checksum = "c08606f8c3cbf4ce6ec8e28fb0014a2c086708fe954eaa885384a6165172e7e8"
 
 [[package]]
 name = "avt"
-version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2dca4fd19d89657ecce733b097e38497b87002d3bfddf79eb4e0bbae0445127c"
+version = "0.21.0"
+source = "git+https://github.com/BDisp/avt.git?rev=87649f06d2bea441b3fea8bbdca2e8d13e5f0eca#87649f06d2bea441b3fea8bbdca2e8d13e5f0eca"
 dependencies = [
+ "unicode-segmentation",
  "unicode-width",
 ]
 
@@ -1314,6 +1315,12 @@ name = "unicode-script"
 version = "0.5.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "383ad40bb927465ec0ce7720e033cb4ca06912855fc35db31b5755d0de75b1ee"
+
+[[package]]
+name = "unicode-segmentation"
+version = "1.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
 
 [[package]]
 name = "unicode-vo"

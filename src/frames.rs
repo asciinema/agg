@@ -242,13 +242,7 @@ mod tests {
     fn texts(frames: &[Frame]) -> Vec<String> {
         frames
             .iter()
-            .map(|f| {
-                f.snapshot
-                    .lines
-                    .iter()
-                    .map(|l| l.text())
-                    .collect::<String>()
-            })
+            .map(|f| f.snapshot.rows.iter().map(|l| l.text()).collect::<String>())
             .collect()
     }
 
