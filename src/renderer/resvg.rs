@@ -285,33 +285,30 @@ impl<'a> ResvgRenderer<'a> {
         self.char_width * width as f64
     }
 
-    fn svg_for_frame(&self, lines: &[avt::Line], cursor: Option<(usize, usize)>) -> String {
+    fn svg_for_frame(&self, rows: &[avt::Row], cursor: Option<(usize, usize)>) -> String {
         let mut svg = self.header.clone();
-        self.push_lines(&mut svg, lines, cursor);
+        self.push_lines(&mut svg, rows, cursor);
         svg.push_str(Self::footer());
 
         svg
     }
 
-    fn push_lines(&self, svg: &mut String, lines: &[avt::Line], cursor: Option<(usize, usize)>) {
-        self.push_background(svg, lines, cursor);
-        self.push_text(svg, lines, cursor);
+    fn push_lines(&self, svg: &mut String, rows: &[avt::Row], cursor: Option<(usize, usize)>) {
+        self.push_background(svg, rows, cursor);
+        self.push_text(svg, rows, cursor);
     }
 
-    fn push_background(
-        &self,
-        svg: &mut String,
-        lines: &[avt::Line],
-        cursor: Option<(usize, usize)>,
-    ) {
+    fn push_background(&self, svg: &mut String, rows: &[avt::Row], cursor: Option<(usize, usize)>) {
         svg.push_str(r#"<g style="shape-rendering: optimizeSpeed">"#);
 
-        for (row, line) in lines.iter().enumerate() {
+        for (row, line) in rows.iter().enumerate() {
             let y = self.y_pct(row);
-            let mut col = 0;
 
-            for cell in line.cells() {
+            for (col, cell) in line.cells().iter().enumerate() {
                 let cell_width = cell.width() as usize;
+                if cell_width == 0 {
+                    continue;
+                }
 
                 let attrs = text_attrs(
                     cell.pen(),
@@ -323,7 +320,6 @@ impl<'a> ResvgRenderer<'a> {
                 );
 
                 if attrs.background.is_none() {
-                    col += cell_width;
                     continue;
                 }
 
@@ -337,31 +333,35 @@ impl<'a> ResvgRenderer<'a> {
                     x, y, width, self.row_height, style
                 )
                 .unwrap();
-
-                col += cell_width;
             }
         }
 
         svg.push_str("</g>");
     }
 
-    fn push_text(&self, svg: &mut String, lines: &[avt::Line], cursor: Option<(usize, usize)>) {
-        svg.push_str(r#"<text class="default-text-fill">"#);
+    fn push_text(&self, svg: &mut String, rows: &[avt::Row], cursor: Option<(usize, usize)>) {
+        // Each emitted space has its own terminal column and may be underlined.
+        svg.push_str(r#"<text class="default-text-fill" xml:space="preserve">"#);
 
-        for (row, line) in lines.iter().enumerate() {
+        for (row, line) in rows.iter().enumerate() {
             let y = self.y_pct(row);
             let mut did_dy = false;
 
             write!(svg, r#"<tspan y="{y:.3}%">"#).unwrap();
-            let mut col = 0;
 
-            for cell in line.cells() {
-                let ch = cell.char();
+            for (col, cell) in line.cells().iter().enumerate() {
+                // Use the ordinary space glyph for underlining a standalone NBSP.
+                let contents = match cell.contents() {
+                    "\u{a0}" => " ",
+                    contents => contents,
+                };
                 let pen = cell.pen();
                 let cell_width = cell.width() as usize;
+                if cell_width == 0 {
+                    continue;
+                }
 
-                if ch == ' ' && !pen.is_underline() {
-                    col += cell_width;
+                if contents == " " && !pen.is_underline() {
                     continue;
                 }
 
@@ -379,10 +379,11 @@ impl<'a> ResvgRenderer<'a> {
                 let style = text_style(&attrs, &self.theme);
 
                 write!(svg, r#"x="{x:.3}%" class="{class}" style="{style}">"#).unwrap();
-                push_escaped_char(svg, ch);
+                for ch in contents.chars() {
+                    push_escaped_char(svg, ch);
+                }
 
                 svg.push_str("</tspan>");
-                col += cell_width;
             }
 
             svg.push_str("</tspan>");
@@ -394,7 +395,7 @@ impl<'a> ResvgRenderer<'a> {
 
 impl<'a> Renderer for ResvgRenderer<'a> {
     fn render(&mut self, snapshot: &Snapshot) -> ImgVec<RGBA8> {
-        let svg = self.svg_for_frame(&snapshot.lines, snapshot.cursor);
+        let svg = self.svg_for_frame(&snapshot.rows, snapshot.cursor);
         let tree = usvg::Tree::from_str(&svg, &self.options).unwrap();
 
         let mut pixmap =

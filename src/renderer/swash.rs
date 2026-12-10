@@ -13,7 +13,7 @@ use crate::renderer::{Renderer, Settings, TextAttrs, color_to_rgb, text_attrs};
 use crate::terminal::Snapshot;
 use crate::theme::Theme;
 
-type CharVariant = (char, bool, bool);
+type GlyphCache = HashMap<(bool, bool), HashMap<String, Option<Vec<PositionedGlyph>>>>;
 type FontFace = (String, bool, bool);
 
 const POWERLINE_NUDGE: f64 = 0.02;
@@ -36,8 +36,14 @@ struct CellLayout {
     underline_y: usize,
 }
 
-struct RenderCell {
-    ch: char,
+struct PositionedGlyph {
+    image: Image,
+    x: i32,
+    y: i32,
+}
+
+struct RenderCell<'a> {
+    contents: &'a str,
     layout: CellLayout,
     attrs: TextAttrs,
     fg: RGBA8,
@@ -70,7 +76,7 @@ pub struct SwashRenderer {
     underline_thickness: f64,
     font_db: fontdb::Database,
     scale_context: ScaleContext,
-    glyph_cache: HashMap<CharVariant, Option<Image>>,
+    glyph_cache: GlyphCache,
     font_id_cache: HashMap<FontFace, Option<fontdb::ID>>,
     bold_is_bright: bool,
     hinting: bool,
@@ -205,56 +211,90 @@ impl SwashRenderer {
             })
     }
 
-    fn ensure_glyph(&mut self, ch: char, bold: bool, italic: bool) {
-        let key = (ch, bold, italic);
-
-        if self.glyph_cache.contains_key(&key) {
+    fn ensure_glyphs(&mut self, contents: &str, bold: bool, italic: bool) {
+        let style = (bold, italic);
+        if self
+            .glyph_cache
+            .get(&style)
+            .is_some_and(|cache| cache.contains_key(contents))
+        {
             return;
         }
 
-        let mut tried_font_ids = HashSet::new();
+        // A face can cover every component of an emoji sequence while lacking
+        // the composed glyph. Prefer a ligature when another face provides it.
+        let prefer_ligature = contents.contains(['\u{200d}', '\u{20e3}']);
+        let glyphs = self
+            .rasterize_cluster(contents, bold, italic, prefer_ligature)
+            .or_else(|| {
+                prefer_ligature.then(|| self.rasterize_cluster(contents, bold, italic, false))?
+            })
+            .or_else(|| {
+                // Preserve visible base text if no face covers a whole cluster.
+                let base_len = contents.chars().next()?.len_utf8();
+                if base_len == contents.len() {
+                    return None;
+                }
 
-        if let Some(glyph) = self.rasterize_family_glyph(ch, bold, italic, &mut tried_font_ids) {
-            self.glyph_cache.insert(key, Some(glyph));
-            return;
-        }
-
-        if bold || italic {
-            if let Some(glyph) = self.rasterize_family_glyph(ch, false, false, &mut tried_font_ids)
-            {
-                self.glyph_cache.insert(key, Some(glyph));
-                return;
-            }
-        }
-
-        if let Some(glyph) = self.rasterize_fallback_glyph(ch, bold, italic, &tried_font_ids) {
-            self.glyph_cache.insert(key, Some(glyph));
-            return;
-        }
-
-        if bold || italic {
-            if let Some(glyph) = self.rasterize_fallback_glyph(ch, false, false, &tried_font_ids) {
-                self.glyph_cache.insert(key, Some(glyph));
-                return;
-            }
-        }
-
-        self.glyph_cache.insert(key, None);
+                self.rasterize_cluster(&contents[..base_len], bold, italic, false)
+            });
+        self.glyph_cache
+            .entry(style)
+            .or_default()
+            .insert(contents.to_owned(), glyphs);
     }
 
-    fn get_glyph(&self, ch: char, bold: bool, italic: bool) -> &Option<Image> {
-        self.glyph_cache
-            .get(&(ch, bold, italic))
-            .expect("caller must invoke ensure_glyph first")
+    fn rasterize_cluster(
+        &mut self,
+        contents: &str,
+        bold: bool,
+        italic: bool,
+        require_ligature: bool,
+    ) -> Option<Vec<PositionedGlyph>> {
+        let mut tried_font_ids = HashSet::new();
+
+        self.rasterize_family_glyph(
+            contents,
+            bold,
+            italic,
+            require_ligature,
+            &mut tried_font_ids,
+        )
+        .or_else(|| {
+            (bold || italic).then(|| {
+                self.rasterize_family_glyph(
+                    contents,
+                    false,
+                    false,
+                    require_ligature,
+                    &mut tried_font_ids,
+                )
+            })?
+        })
+        .or_else(|| {
+            self.rasterize_fallback_glyph(contents, bold, italic, require_ligature, &tried_font_ids)
+        })
+        .or_else(|| {
+            (bold || italic).then(|| {
+                self.rasterize_fallback_glyph(
+                    contents,
+                    false,
+                    false,
+                    require_ligature,
+                    &tried_font_ids,
+                )
+            })?
+        })
     }
 
     fn rasterize_family_glyph(
         &mut self,
-        ch: char,
+        contents: &str,
         bold: bool,
         italic: bool,
+        require_ligature: bool,
         tried_font_ids: &mut HashSet<fontdb::ID>,
-    ) -> Option<Image> {
+    ) -> Option<Vec<PositionedGlyph>> {
         let families = self.font_families.clone();
 
         for name in &families {
@@ -264,7 +304,7 @@ impl SwashRenderer {
 
             tried_font_ids.insert(font_id);
 
-            if let Some(glyph) = self.rasterize_font_glyph(font_id, ch) {
+            if let Some(glyph) = self.rasterize_font_glyph(font_id, contents, require_ligature) {
                 return Some(glyph);
             }
         }
@@ -274,11 +314,12 @@ impl SwashRenderer {
 
     fn rasterize_fallback_glyph(
         &mut self,
-        ch: char,
+        contents: &str,
         bold: bool,
         italic: bool,
+        require_ligature: bool,
         tried_font_ids: &HashSet<fontdb::ID>,
-    ) -> Option<Image> {
+    ) -> Option<Vec<PositionedGlyph>> {
         let weight = font_weight(bold);
         let style = font_style(italic);
 
@@ -294,7 +335,7 @@ impl SwashRenderer {
             .collect();
 
         for font_id in fallback_font_ids {
-            if let Some(glyph) = self.rasterize_font_glyph(font_id, ch) {
+            if let Some(glyph) = self.rasterize_font_glyph(font_id, contents, require_ligature) {
                 return Some(glyph);
             }
         }
@@ -302,7 +343,12 @@ impl SwashRenderer {
         None
     }
 
-    fn rasterize_font_glyph(&mut self, font_id: fontdb::ID, ch: char) -> Option<Image> {
+    fn rasterize_font_glyph(
+        &mut self,
+        font_id: fontdb::ID,
+        contents: &str,
+        require_ligature: bool,
+    ) -> Option<Vec<PositionedGlyph>> {
         let font_size = self.font_size as f32;
         let hinting = self.hinting;
         let scale_context = &mut self.scale_context;
@@ -310,24 +356,60 @@ impl SwashRenderer {
         self.font_db
             .with_face_data(font_id, |font_data, face_index| {
                 let font = FontRef::from_index(font_data, face_index as usize)?;
-                let glyph_id = font.charmap().map(ch);
-
-                if glyph_id == 0 {
-                    return None;
-                }
-
+                let key = font_id_key(font_id);
                 let mut scaler = scale_context
-                    .builder_with_id(font, font_id_key(font_id))
+                    .builder_with_id(font, key)
                     .size(font_size)
                     .hint(hinting)
                     .build();
+                let render = Render::new(GLYPH_SOURCES);
 
-                // Swash returns an empty image when a mapped glyph is in a
-                // table it can't decompose, most notably COLRv1. Drop that
-                // result so the family fallback loop can try the next font.
-                Render::new(GLYPH_SOURCES)
-                    .render(&mut scaler, glyph_id)
-                    .filter(glyph_image_is_visible)
+                let mut chars = contents.chars();
+                let first = chars.next()?;
+                if chars.next().is_none() {
+                    let id = font.charmap().map(first);
+                    if id == 0 {
+                        return None;
+                    }
+                    let image = render
+                        .render(&mut scaler, id)
+                        .filter(glyph_image_is_visible)?;
+                    return Some(vec![PositionedGlyph { image, x: 0, y: 0 }]);
+                }
+
+                // Use the same OpenType shaper as usvg. In particular it
+                // handles cmap variation sequences before applying GSUB.
+                let face = rustybuzz::Face::from_slice(font_data, face_index)?;
+                let mut text = rustybuzz::UnicodeBuffer::new();
+                text.push_str(contents);
+                text.guess_segment_properties();
+                let shaped = rustybuzz::shape(&face, &[], text);
+                let scale = font_size / face.units_per_em() as f32;
+
+                let mut glyphs = Vec::new();
+                let mut advance = 0;
+                let mut missing = false;
+                for (glyph, position) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
+                    if glyph.glyph_id == 0 {
+                        missing = true;
+                    } else if let Some(image) = render
+                        .render(&mut scaler, glyph.glyph_id as u16)
+                        .filter(glyph_image_is_visible)
+                    {
+                        glyphs.push(PositionedGlyph {
+                            image,
+                            x: ((advance + position.x_offset) as f32 * scale).round() as i32,
+                            y: (position.y_offset as f32 * scale).round() as i32,
+                        });
+                    } else if position.x_advance != 0 && first != ' ' {
+                        // A mapped glyph can still be unavailable, e.g. in COLRv1.
+                        missing = true;
+                    }
+                    advance += position.x_advance;
+                }
+
+                (!missing && !glyphs.is_empty() && (!require_ligature || glyphs.len() == 1))
+                    .then_some(glyphs)
             })?
     }
 
@@ -1029,26 +1111,37 @@ impl SwashRenderer {
         }
     }
 
-    fn paint_glyph(
+    fn paint_glyphs(
         &mut self,
         buf: &mut [RGBA8],
-        ch: char,
+        contents: &str,
         layout: CellLayout,
         attrs: &TextAttrs,
         fg: RGBA8,
     ) {
-        self.ensure_glyph(ch, attrs.bold, attrs.italic);
-        let glyph = self.get_glyph(ch, attrs.bold, attrs.italic);
+        self.ensure_glyphs(contents, attrs.bold, attrs.italic);
+        if let Some(glyphs) = &self.glyph_cache[&(attrs.bold, attrs.italic)][contents] {
+            for glyph in glyphs {
+                self.paint_glyph(buf, glyph, layout, attrs, fg);
+            }
+        }
+    }
 
-        let Some(glyph) = glyph.as_ref() else {
-            return;
-        };
+    fn paint_glyph(
+        &self,
+        buf: &mut [RGBA8],
+        positioned: &PositionedGlyph,
+        layout: CellLayout,
+        attrs: &TextAttrs,
+        fg: RGBA8,
+    ) {
+        let glyph = &positioned.image;
 
         let placement = glyph.placement;
         let width = placement.width as usize;
         let height = placement.height as usize;
-        let y_offset = layout.baseline - placement.top;
-        let x_offset = layout.x_l as i32 + placement.left;
+        let y_offset = layout.baseline - placement.top - positioned.y;
+        let x_offset = layout.x_l as i32 + placement.left + positioned.x;
 
         match glyph.content {
             Content::Mask => {
@@ -1238,12 +1331,13 @@ impl Renderer for SwashRenderer {
         let margin_t = (self.row_height / 2.0).round() as usize;
         let mut cells = Vec::new();
 
-        for (row, line) in snapshot.lines.iter().enumerate() {
-            let mut col = 0;
-
-            for cell in line.cells() {
-                let ch = cell.char();
+        for (row, line) in snapshot.rows.iter().enumerate() {
+            for (col, cell) in line.cells().iter().enumerate() {
                 let cell_width = cell.width() as usize;
+                if cell_width == 0 {
+                    continue;
+                }
+
                 let layout = self.cell_layout(margin_l, margin_t, row, col, cell_width);
 
                 let attrs = text_attrs(
@@ -1258,13 +1352,11 @@ impl Renderer for SwashRenderer {
                 let fg = self.foreground(&attrs);
 
                 cells.push(RenderCell {
-                    ch,
+                    contents: cell.contents(),
                     layout,
                     attrs,
                     fg,
                 });
-
-                col += cell_width;
             }
         }
 
@@ -1277,18 +1369,32 @@ impl Renderer for SwashRenderer {
         }
 
         for cell in &cells {
-            if cell.ch != ' '
-                && !self.paint_powerline_symbol(
-                    &mut buf,
-                    cell.ch,
-                    cell.layout,
-                    &cell.attrs,
-                    cell.fg,
-                )
-                && !self.paint_mosaic_symbol(&mut buf, cell.ch, cell.layout, &cell.attrs, cell.fg)
-            {
-                self.paint_glyph(&mut buf, cell.ch, cell.layout, &cell.attrs, cell.fg);
+            if matches!(cell.contents, " " | "\u{a0}") {
+                continue;
             }
+
+            let mut chars = cell.contents.chars();
+            if let Some(ch) = chars.next() {
+                if chars.next().is_none()
+                    && (self.paint_powerline_symbol(
+                        &mut buf,
+                        ch,
+                        cell.layout,
+                        &cell.attrs,
+                        cell.fg,
+                    ) || self.paint_mosaic_symbol(
+                        &mut buf,
+                        ch,
+                        cell.layout,
+                        &cell.attrs,
+                        cell.fg,
+                    ))
+                {
+                    continue;
+                }
+            }
+
+            self.paint_glyphs(&mut buf, cell.contents, cell.layout, &cell.attrs, cell.fg);
         }
 
         ImgVec::new(buf, self.pixel_width, self.pixel_height)

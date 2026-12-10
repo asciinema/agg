@@ -10,20 +10,20 @@ pub fn feed_str(terminal: &mut Terminal, data: &str) {
 
 #[derive(Clone)]
 pub struct Snapshot {
-    pub lines: Vec<avt::Line>,
+    pub rows: Vec<avt::Row>,
     pub cursor: Option<(usize, usize)>,
 }
 
 impl Snapshot {
     pub fn from_terminal(terminal: &Terminal) -> Self {
         Snapshot {
-            lines: terminal.screen().visible_lines().cloned().collect(),
+            rows: terminal.screen().visible_rows().cloned().collect(),
             cursor: terminal.cursor().position(),
         }
     }
 
     pub fn same_visual(&self, other: &Snapshot) -> bool {
-        self.lines == other.lines && self.cursor == other.cursor
+        self.rows == other.rows && self.cursor == other.cursor
     }
 }
 
@@ -42,7 +42,7 @@ mod tests {
 
         feed_str(&mut terminal, "\r");
         let moved = Snapshot::from_terminal(&terminal);
-        assert_eq!(moved.lines, initial.lines);
+        assert_eq!(moved.rows, initial.rows);
         assert!(!moved.same_visual(&initial));
 
         feed_str(&mut terminal, "\x1b[?25l");

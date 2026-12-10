@@ -48,7 +48,10 @@
           pname = packageToml.name;
           version = packageToml.version;
           src = ./.;
-          cargoLock.lockFile = ./Cargo.lock;
+          cargoLock = {
+            lockFile = ./Cargo.lock;
+            allowBuiltinFetchGit = true;
+          };
         };
 
         apps.default = utils.lib.mkApp { drv = self.packages.${system}.default; };

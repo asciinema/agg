@@ -849,10 +849,13 @@ mod tests {
 
     fn render<R: Renderer>(
         renderer: &mut R,
-        lines: Vec<avt::Line>,
+        lines: Vec<avt::Row>,
         cursor: Option<(usize, usize)>,
     ) -> ImgVec<RGBA8> {
-        renderer.render(&Snapshot { lines, cursor })
+        renderer.render(&Snapshot {
+            rows: lines,
+            cursor,
+        })
     }
 
     fn settings(bold_is_bright: bool) -> Settings {
@@ -920,16 +923,16 @@ mod tests {
             .unwrap()
     }
 
-    fn terminal_lines() -> Vec<avt::Line> {
+    fn terminal_lines() -> Vec<avt::Row> {
         lines_for(SEED)
     }
 
-    fn lines_for(input: &str) -> Vec<avt::Line> {
+    fn lines_for(input: &str) -> Vec<avt::Row> {
         let mut terminal = avt::Terminal::new(COLS, ROWS).unwrap();
 
         terminal.feed(input);
 
-        terminal.screen().visible_lines().cloned().collect()
+        terminal.screen().visible_rows().cloned().collect()
     }
 
     fn cell_pixel(
