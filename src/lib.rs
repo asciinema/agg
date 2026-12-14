@@ -18,7 +18,7 @@ use log::{info, warn};
 
 use crate::asciicast::Asciicast;
 
-pub use crate::selection::SelectionSpec;
+pub use crate::selection::{SelectionSpec, TimelinePosition};
 
 pub const DEFAULT_BOLD_IS_BRIGHT: bool = false;
 pub const DEFAULT_FONT_HINTING: bool = true;
@@ -40,6 +40,7 @@ pub struct Config {
     pub bold_is_bright: bool,
     pub cols: Option<usize>,
     pub emoji_font_family: String,
+    pub end_before: Option<TimelinePosition>,
     pub font_size: usize,
     pub font_dirs: Vec<String>,
     pub font_family: Option<String>,
@@ -65,6 +66,7 @@ impl Default for Config {
             bold_is_bright: DEFAULT_BOLD_IS_BRIGHT,
             cols: None,
             emoji_font_family: String::from(DEFAULT_EMOJI_FONT_FAMILY),
+            end_before: None,
             font_dirs: vec![],
             font_family: None,
             font_aa_levels: DEFAULT_FONT_AA_LEVELS,
@@ -178,14 +180,26 @@ pub fn run<I: BufRead, O: Write + Send>(input: I, output: O, config: Config) -> 
     let events = timeline::accelerate(events, config.speed);
     let events = events.collect::<Result<Vec<_>>>()?;
 
-    let summary = timeline::Summary::from_events(&events);
+    let events = if let Some(position) = &config.end_before {
+        let cutoff =
+            selection::resolve_position(position, &timeline::Summary::from_events(&events))?;
+        let end = events
+            .iter()
+            .position(|event| event.time() >= cutoff)
+            .unwrap_or(events.len());
+        &events[..end]
+    } else {
+        &events
+    };
+
+    let summary = timeline::Summary::from_events(events);
     let plan = selection::resolve(&config.selection, &summary)?;
 
     let frames: Vec<frames::Frame> = match plan {
         // Range selections produce time-based animation frames: dedupe duplicate
         // states, normalize the first frame to t=0, then cap FPS.
         selection::SelectionPlan::Range { start, end } => {
-            let frames = frames::from_range(&events, terminal_size, start, end)?;
+            let frames = frames::from_range(events, terminal_size, start, end)?;
             let frames = output::dedupe_visual_changes(frames);
             let frames = output::adjust_timeline_timestamps(frames);
             output::cap_fps(frames, config.fps_cap).collect()
@@ -194,7 +208,7 @@ pub fn run<I: BufRead, O: Write + Send>(input: I, output: O, config: Config) -> 
         // Discrete selections: keep every resolved position, with no visual
         // dedupe or FPS capping, spaced by a fixed per-frame duration.
         selection::SelectionPlan::Positions(positions) => {
-            let frames = frames::at_positions(&events, terminal_size, positions)?;
+            let frames = frames::at_positions(events, terminal_size, positions)?;
             output::adjust_discrete_timestamps(frames, config.last_frame_duration).collect()
         }
     };

@@ -201,6 +201,10 @@ struct Cli {
     #[clap(long, default_value_t = agg::DEFAULT_LAST_FRAME_DURATION)]
     last_frame_duration: f64,
 
+    /// Exclude events at and after POS (uses the same positions as --select)
+    #[clap(long, value_name = "POS")]
+    end_before: Option<agg::TimelinePosition>,
+
     /// Select frames to render (see --help for details)
     #[clap(long, value_name = "SELECTOR", value_parser = SelectValueParser, long_help = SELECT_LONG_HELP)]
     select: Option<agg::SelectionSpec>,
@@ -293,6 +297,7 @@ fn main() -> Result<()> {
         bold_is_bright: cli.bold_is_bright,
         cols: cli.cols,
         emoji_font_family: cli.emoji_font_family,
+        end_before: cli.end_before,
         font_dirs: cli.font_dir,
         font_family: cli.font_family,
         font_aa_levels: cli.font_antialiasing,
