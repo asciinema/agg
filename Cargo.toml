@@ -23,6 +23,10 @@ include = [
 # MSRV
 rust-version = "1.86.0"
 
+[features]
+# Requires an avt revision with Image::kitty().
+kitty-graphics = []
+
 [dependencies]
 anyhow = "1.0.102"
 avt = { git = "https://github.com/BDisp/avt.git", rev = "0e460ba9a464d19c651f4cdf0bbe3c4c69d115a3" }

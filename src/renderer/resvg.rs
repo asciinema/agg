@@ -3,7 +3,9 @@ use std::{fmt::Write, sync::Arc};
 use imgref::ImgVec;
 use rgb::{FromSlice, RGBA8};
 
-use super::{RasterGrid, Renderer, Settings, TextAttrs, color_to_rgb, text_attrs};
+#[cfg(feature = "kitty-graphics")]
+use super::raster_layer;
+use super::{RasterGrid, RasterLayer, Renderer, Settings, TextAttrs, color_to_rgb, text_attrs};
 use crate::terminal::Snapshot;
 use crate::theme::Theme;
 
@@ -18,6 +20,7 @@ pub struct ResvgRenderer<'a> {
     options: usvg::Options<'a>,
     transform: tiny_skia::Transform,
     header: String,
+    grid_header: String,
     bold_is_bright: bool,
 }
 
@@ -210,7 +213,7 @@ impl<'a> ResvgRenderer<'a> {
 
         let transform = tiny_skia::Transform::default();
 
-        let header = Self::header(
+        let (header, grid_header) = Self::headers(
             settings.terminal_size,
             settings.font_families.join(","),
             font_size,
@@ -219,6 +222,7 @@ impl<'a> ResvgRenderer<'a> {
         );
 
         let mut svg = header.clone();
+        svg.push_str(&grid_header);
         svg.push_str(Self::footer());
         let tree = usvg::Tree::from_str(&svg, &options).unwrap();
         let pixel_width = tree.size().width() as usize;
@@ -235,24 +239,25 @@ impl<'a> ResvgRenderer<'a> {
             options,
             transform,
             header,
+            grid_header,
             bold_is_bright: settings.bold_is_bright,
         }
     }
 
-    fn header(
+    fn headers(
         (cols, rows): (usize, usize),
         font_family: String,
         font_size: f64,
         row_height: f64,
         theme: &Theme,
-    ) -> String {
+    ) -> (String, String) {
         let font_family = escape_attr(&font_family);
         let width = (cols + 2) as f64 * (font_size * 0.6);
         let height = (rows + 1) as f64 * row_height;
         let x = 1.0 * 100.0 / (cols as f64 + 2.0);
         let y = 0.5 * 100.0 / (rows as f64 + 1.0);
 
-        format!(
+        let header = format!(
             r#"<?xml version="1.0"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{}" height="{}" font-size="{}px" font-family="{}">
 <style>
@@ -261,10 +266,14 @@ impl<'a> ResvgRenderer<'a> {
 .un {{ text-decoration: underline }}
 .fa {{ fill-opacity: 0.5 }}
 </style>
-<rect width="100%" height="100%" style="fill: {}" />
-<svg x="{:.3}%" y="{:.3}%" style="fill: {}">"#,
-            width, height, font_size, font_family, theme.background, x, y, theme.foreground
-        )
+"#,
+            width, height, font_size, font_family
+        );
+        let grid = format!(
+            r#"<svg x="{x:.3}%" y="{y:.3}%" style="fill: {}">"#,
+            theme.foreground
+        );
+        (header, grid)
     }
 
     fn footer() -> &'static str {
@@ -287,17 +296,27 @@ impl<'a> ResvgRenderer<'a> {
         self.char_width * width as f64
     }
 
-    fn svg_for_frame(&self, lines: &[avt::Row], cursor: Option<(usize, usize)>) -> String {
+    fn render_svg(
+        &self,
+        pixmap: &mut tiny_skia::Pixmap,
+        paint: impl FnOnce(&mut String),
+        opaque: bool,
+    ) {
         let mut svg = self.header.clone();
-        self.push_lines(&mut svg, lines, cursor);
+        if opaque {
+            write!(
+                svg,
+                r#"<rect width="100%" height="100%" style="fill: {}" />"#,
+                self.theme.background
+            )
+            .unwrap();
+        }
+        svg.push_str(&self.grid_header);
+        paint(&mut svg);
         svg.push_str(Self::footer());
 
-        svg
-    }
-
-    fn push_lines(&self, svg: &mut String, lines: &[avt::Row], cursor: Option<(usize, usize)>) {
-        self.push_background(svg, lines, cursor);
-        self.push_text(svg, lines, cursor);
+        let tree = usvg::Tree::from_str(&svg, &self.options).unwrap();
+        resvg::render(&tree, self.transform, &mut pixmap.as_mut());
     }
 
     fn push_background(
@@ -396,18 +415,65 @@ impl<'a> ResvgRenderer<'a> {
 
 impl<'a> Renderer for ResvgRenderer<'a> {
     fn render(&mut self, snapshot: &Snapshot) -> ImgVec<RGBA8> {
-        let svg = self.svg_for_frame(&snapshot.lines, snapshot.cursor);
-        let tree = usvg::Tree::from_str(&svg, &self.options).unwrap();
-
+        let grid = self.raster_grid();
+        let pixel_size = self.pixel_size();
         let mut pixmap =
             tiny_skia::Pixmap::new(self.pixel_width as u32, self.pixel_height as u32).unwrap();
 
-        resvg::render(&tree, self.transform, &mut pixmap.as_mut());
-        let buf = pixmap.take().as_rgba().to_vec();
+        #[cfg(feature = "kitty-graphics")]
+        let has_underlay = snapshot
+            .images
+            .iter()
+            .any(|image| raster_layer(image) != RasterLayer::AboveText);
+        #[cfg(not(feature = "kitty-graphics"))]
+        let has_underlay = false;
 
-        let mut frame = ImgVec::new(buf, self.pixel_width, self.pixel_height);
-        self.raster_grid().composite(&mut frame, &snapshot.images);
-        frame
+        if has_underlay {
+            #[cfg(feature = "kitty-graphics")]
+            {
+                let bg = self.theme.background;
+                pixmap.fill(tiny_skia::Color::from_rgba8(bg.r, bg.g, bg.b, 255));
+                grid.composite(
+                    pixmap.data_mut().as_rgba_mut(),
+                    pixel_size,
+                    &snapshot.images,
+                    RasterLayer::BelowBackground,
+                );
+                self.render_svg(
+                    &mut pixmap,
+                    |svg| self.push_background(svg, &snapshot.lines, snapshot.cursor),
+                    false,
+                );
+                grid.composite(
+                    pixmap.data_mut().as_rgba_mut(),
+                    pixel_size,
+                    &snapshot.images,
+                    RasterLayer::BelowText,
+                );
+                self.render_svg(
+                    &mut pixmap,
+                    |svg| self.push_text(svg, &snapshot.lines, snapshot.cursor),
+                    false,
+                );
+            }
+        } else {
+            self.render_svg(
+                &mut pixmap,
+                |svg| {
+                    self.push_background(svg, &snapshot.lines, snapshot.cursor);
+                    self.push_text(svg, &snapshot.lines, snapshot.cursor);
+                },
+                true,
+            );
+        }
+        let mut buf = pixmap.take().as_rgba().to_vec();
+        grid.composite(
+            &mut buf,
+            pixel_size,
+            &snapshot.images,
+            RasterLayer::AboveText,
+        );
+        ImgVec::new(buf, self.pixel_width, self.pixel_height)
     }
 
     fn raster_grid(&self) -> RasterGrid {

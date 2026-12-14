@@ -136,6 +136,39 @@ The regression checks that an image-only update produces a GIF frame, unpainted
 pixels reveal the terminal background, later text covers its cell, and the
 remaining image scrolls with the terminal.
 
+### Rendering and testing Kitty Graphics
+
+Both Swash and resvg can render Kitty Graphics placements in GIFs with the
+experimental `kitty-graphics` feature. The feature requires an `avt` checkout
+with `Image::kitty()`. The default build uses the pinned Sixel dependency.
+
+Save the following as a temporary Cargo config, replacing the example path with
+the absolute path to your `avt` checkout.
+
+```toml
+[patch."https://github.com/BDisp/avt.git"]
+avt = { path = "/path/to/avt" }
+```
+
+Run the commands from a scratch copy of `agg` to keep the local dependency
+resolution out of the working lockfile.
+
+```sh
+cargo --config /path/to/temporary.toml test --features kitty-graphics --test e2e renders_kitty
+cargo --config /path/to/temporary.toml run --features kitty-graphics -- \
+  --renderer swash --font-dir fonts --font-family "JetBrains Mono" --font-size 20 \
+  tests/fixtures/kitty.cast kitty-swash.gif
+cargo --config /path/to/temporary.toml run --features kitty-graphics -- \
+  --renderer resvg --font-dir fonts --font-family "JetBrains Mono" --font-size 20 \
+  tests/fixtures/kitty.cast kitty-resvg.gif
+```
+
+The two regressions check decoded GIF frames against the graphics-free
+`tests/fixtures/kitty-control.cast`. They cover cursor-relative placement,
+cropping, scaling, pixel offsets, transparency, stacking relative to text,
+scrolling, and placement deletion and reuse after a chunked upload. Omit
+`--test e2e renders_kitty` to run the full suite, including the Sixel regressions.
+
 ## Consulting
 
 If you're interested in customization of agg or any other asciinema component to

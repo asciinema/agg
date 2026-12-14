@@ -9,7 +9,9 @@ use swash::FontRef;
 use swash::scale::image::{Content, Image};
 use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 
-use crate::renderer::{RasterGrid, Renderer, Settings, TextAttrs, color_to_rgb, text_attrs};
+use crate::renderer::{
+    RasterGrid, RasterLayer, Renderer, Settings, TextAttrs, color_to_rgb, text_attrs,
+};
 use crate::terminal::Snapshot;
 use crate::theme::Theme;
 
@@ -1236,6 +1238,8 @@ fn sextant_mask(cp: u32) -> Option<u8> {
 impl Renderer for SwashRenderer {
     fn render(&mut self, snapshot: &Snapshot) -> ImgVec<RGBA8> {
         let mut buf = self.new_frame();
+        let grid = self.raster_grid();
+        let pixel_size = self.pixel_size();
         let margin_l = self.col_width;
         let margin_t = (self.row_height / 2.0).round() as usize;
         let mut cells = Vec::new();
@@ -1270,9 +1274,25 @@ impl Renderer for SwashRenderer {
             }
         }
 
+        #[cfg(feature = "kitty-graphics")]
+        grid.composite(
+            &mut buf,
+            pixel_size,
+            &snapshot.images,
+            RasterLayer::BelowBackground,
+        );
+
         for cell in &cells {
             self.paint_background(&mut buf, cell.layout, &cell.attrs);
         }
+
+        #[cfg(feature = "kitty-graphics")]
+        grid.composite(
+            &mut buf,
+            pixel_size,
+            &snapshot.images,
+            RasterLayer::BelowText,
+        );
 
         for cell in &cells {
             self.paint_underline(&mut buf, cell.layout, cell.fg, cell.attrs.underline);
@@ -1293,9 +1313,13 @@ impl Renderer for SwashRenderer {
             }
         }
 
-        let mut frame = ImgVec::new(buf, self.pixel_width, self.pixel_height);
-        self.raster_grid().composite(&mut frame, &snapshot.images);
-        frame
+        grid.composite(
+            &mut buf,
+            pixel_size,
+            &snapshot.images,
+            RasterLayer::AboveText,
+        );
+        ImgVec::new(buf, self.pixel_width, self.pixel_height)
     }
 
     fn raster_grid(&self) -> RasterGrid {
