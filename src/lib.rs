@@ -169,6 +169,8 @@ pub fn run<I: BufRead, O: Write + Send>(input: I, output: O, config: Config) -> 
         config.rows.unwrap_or(header.term_rows as usize),
     );
 
+    let mut terminal = terminal::build(terminal_size)?;
+
     let itl = config
         .idle_time_limit
         .or(header.idle_time_limit)
@@ -180,26 +182,6 @@ pub fn run<I: BufRead, O: Write + Send>(input: I, output: O, config: Config) -> 
 
     let summary = timeline::Summary::from_events(&events);
     let plan = selection::resolve(&config.selection, &summary)?;
-
-    let frames: Vec<frames::Frame> = match plan {
-        // Range selections produce time-based animation frames: dedupe duplicate
-        // states, normalize the first frame to t=0, then cap FPS.
-        selection::SelectionPlan::Range { start, end } => {
-            let frames = frames::from_range(&events, terminal_size, start, end)?;
-            let frames = output::dedupe_visual_changes(frames);
-            let frames = output::adjust_timeline_timestamps(frames);
-            output::cap_fps(frames, config.fps_cap).collect()
-        }
-
-        // Discrete selections: keep every resolved position, with no visual
-        // dedupe or FPS capping, spaced by a fixed per-frame duration.
-        selection::SelectionPlan::Positions(positions) => {
-            let frames = frames::at_positions(&events, terminal_size, positions)?;
-            output::adjust_discrete_timestamps(frames, config.last_frame_duration).collect()
-        }
-    };
-
-    let count = frames.len() as u64;
 
     info!(
         "recording terminal size: {}x{}",
@@ -264,6 +246,29 @@ pub fn run<I: BufRead, O: Write + Send>(input: I, output: O, config: Config) -> 
         Renderer::Swash => Box::new(renderer::swash(settings)),
         Renderer::Resvg => Box::new(renderer::resvg(settings)),
     };
+
+    let (cell_width, cell_height) = renderer.raster_grid().cell_size();
+    terminal.set_cell_size(cell_width, cell_height);
+
+    let frames: Vec<frames::Frame> = match plan {
+        // Range selections produce time-based animation frames: dedupe duplicate
+        // states, normalize the first frame to t=0, then cap FPS.
+        selection::SelectionPlan::Range { start, end } => {
+            let frames = frames::from_range(&events, terminal, start, end);
+            let frames = output::dedupe_visual_changes(frames);
+            let frames = output::adjust_timeline_timestamps(frames);
+            output::cap_fps(frames, config.fps_cap).collect()
+        }
+
+        // Discrete selections: keep every resolved position, with no visual
+        // dedupe or FPS capping, spaced by a fixed per-frame duration.
+        selection::SelectionPlan::Positions(positions) => {
+            let frames = frames::at_positions(&events, terminal, positions);
+            output::adjust_discrete_timestamps(frames, config.last_frame_duration).collect()
+        }
+    };
+
+    let count = frames.len() as u64;
 
     let (width, height) = renderer.pixel_size();
 

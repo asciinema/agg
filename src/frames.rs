@@ -9,8 +9,7 @@ use std::collections::VecDeque;
 use crate::asciicast::Event;
 use crate::terminal::{self, Snapshot};
 
-/// A terminal state at a point in time. Holds terminal cells, not rendered
-/// pixels.
+/// A terminal state at a point in time, including any placed raster images.
 #[derive(Clone)]
 pub struct Frame {
     pub time: f64,
@@ -42,35 +41,25 @@ trait FrameEmitter {
 /// timeline timestamps; `None` means open-ended.
 pub fn from_range<'a>(
     events: &'a [Event],
-    terminal_size: (usize, usize),
+    terminal: avt::Terminal,
     start: Option<f64>,
     end: Option<f64>,
-) -> Result<impl Iterator<Item = Frame> + 'a, avt::InvalidSize> {
-    let terminal = terminal::build(terminal_size)?;
+) -> impl Iterator<Item = Frame> + 'a {
     let blank = Frame::from_terminal(0.0, &terminal);
 
-    Ok(generate_with(
-        terminal,
-        events,
-        RangeEmitter::new(start, end, blank),
-    ))
+    generate_with(terminal, events, RangeEmitter::new(start, end, blank))
 }
 
 /// Generate terminal states at each resolved timestamp, using player seek
 /// semantics. `positions` must be sorted ascending and deduplicated.
 pub fn at_positions<'a>(
     events: &'a [Event],
-    terminal_size: (usize, usize),
+    terminal: avt::Terminal,
     positions: Vec<f64>,
-) -> Result<impl Iterator<Item = Frame> + 'a, avt::InvalidSize> {
-    let terminal = terminal::build(terminal_size)?;
+) -> impl Iterator<Item = Frame> + 'a {
     let blank = Frame::from_terminal(0.0, &terminal);
 
-    Ok(generate_with(
-        terminal,
-        events,
-        PositionEmitter::new(positions, blank),
-    ))
+    generate_with(terminal, events, PositionEmitter::new(positions, blank))
 }
 
 /// Replay the timeline through `terminal`, feeding the emitter one candidate frame
@@ -258,15 +247,22 @@ mod tests {
         start: Option<f64>,
         end: Option<f64>,
     ) -> Vec<Frame> {
-        super::from_range(events, size, start, end)
-            .unwrap()
-            .collect()
+        super::from_range(
+            events,
+            avt::Terminal::new(size.0, size.1).unwrap(),
+            start,
+            end,
+        )
+        .collect()
     }
 
     fn at_positions(events: &[Event], size: (usize, usize), positions: Vec<f64>) -> Vec<Frame> {
-        super::at_positions(events, size, positions)
-            .unwrap()
-            .collect()
+        super::at_positions(
+            events,
+            avt::Terminal::new(size.0, size.1).unwrap(),
+            positions,
+        )
+        .collect()
     }
 
     #[test]

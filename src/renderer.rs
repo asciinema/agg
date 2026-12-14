@@ -9,7 +9,66 @@ use crate::theme::Theme;
 
 pub trait Renderer {
     fn render(&mut self, snapshot: &Snapshot) -> ImgVec<RGBA8>;
+    fn raster_grid(&self) -> RasterGrid;
     fn pixel_size(&self) -> (usize, usize);
+}
+
+/// Renderer-specific cell geometry, including the frame padding.
+pub struct RasterGrid {
+    origin: (f64, f64),
+    advance: (f64, f64),
+    size: (usize, usize),
+}
+
+impl RasterGrid {
+    pub fn cell_size(&self) -> (usize, usize) {
+        (
+            (self.advance.0.round() as usize).max(1),
+            (self.advance.1.round() as usize).max(1),
+        )
+    }
+
+    fn pixel_at(&self, col: usize, row: usize) -> (usize, usize) {
+        (
+            (self.origin.0 + col as f64 * self.advance.0).round() as usize,
+            (self.origin.1 + row as f64 * self.advance.1).round() as usize,
+        )
+    }
+
+    fn composite(&self, frame: &mut ImgVec<RGBA8>, images: &[avt::Image]) {
+        let (cell_width, cell_height) = self.cell_size();
+        let stride = frame.width();
+        let (right, bottom) = self.pixel_at(self.size.0, self.size.1);
+        let right = right.min(stride);
+        let bottom = bottom.min(frame.height());
+        let buf = frame.buf_mut();
+
+        // Both renderers start with an opaque terminal background. Paint in
+        // terminal order, leaving later cell content visible through the mask.
+        for image in images {
+            let (left, top) = self.pixel_at(image.col, image.row);
+            let width = image.width().min(right.saturating_sub(left));
+            let height = image.height().min(bottom.saturating_sub(top));
+
+            for y in 0..height {
+                for x in 0..width {
+                    let src = image.pixels()[y * image.width() + x];
+                    if src.a == 0 || image.is_occluded(x / cell_width, y / cell_height) {
+                        continue;
+                    }
+                    let dst = &mut buf[(top + y) * stride + left + x];
+                    let alpha = u16::from(src.a);
+                    let blend = |src: u8, dst: u8| {
+                        ((u16::from(src) * alpha + u16::from(dst) * (255 - alpha) + 127) / 255)
+                            as u8
+                    };
+                    dst.r = blend(src.r, dst.r);
+                    dst.g = blend(src.g, dst.g);
+                    dst.b = blend(src.b, dst.b);
+                }
+            }
+        }
+    }
 }
 
 pub struct Settings {
@@ -849,10 +908,14 @@ mod tests {
 
     fn render<R: Renderer>(
         renderer: &mut R,
-        lines: Vec<avt::Line>,
+        lines: Vec<avt::Row>,
         cursor: Option<(usize, usize)>,
     ) -> ImgVec<RGBA8> {
-        renderer.render(&Snapshot { lines, cursor })
+        renderer.render(&Snapshot {
+            lines,
+            cursor,
+            images: Vec::new(),
+        })
     }
 
     fn settings(bold_is_bright: bool) -> Settings {
@@ -920,16 +983,16 @@ mod tests {
             .unwrap()
     }
 
-    fn terminal_lines() -> Vec<avt::Line> {
+    fn terminal_lines() -> Vec<avt::Row> {
         lines_for(SEED)
     }
 
-    fn lines_for(input: &str) -> Vec<avt::Line> {
+    fn lines_for(input: &str) -> Vec<avt::Row> {
         let mut terminal = avt::Terminal::new(COLS, ROWS).unwrap();
 
         terminal.feed(input);
 
-        terminal.screen().visible_lines().cloned().collect()
+        terminal.screen().visible_rows().cloned().collect()
     }
 
     fn cell_pixel(

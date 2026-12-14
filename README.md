@@ -36,6 +36,7 @@ Notable features:
 - color emoji rendering with support for Apple Color Emoji, Noto Color Emoji,
   and other common emoji fonts,
 - two selectable rendering backends: `swash` (default) and `resvg`,
+- Sixel graphics from asciicast output events in both rendering backends,
 - adjustable playback speed,
 - idle time limiting to skip periods of inactivity,
 - frame selection by time ranges, discrete positions, markers, percentages, and
@@ -119,6 +120,21 @@ test suite with `cargo test`.
 
 If you'd like to propose or submit any changes, please read the
 [contribution guidelines](CONTRIBUTING.md) first.
+
+### Testing Sixel graphics
+
+This branch pins the `avt` revision that provides the Sixel graphics API. Cargo
+fetches that revision when building or testing the project.
+
+```sh
+cargo test --test e2e renders_sixel
+cargo run -- --renderer swash tests/fixtures/sixel.cast sixel-swash.gif
+cargo run -- --renderer resvg tests/fixtures/sixel.cast sixel-resvg.gif
+```
+
+The regression checks that an image-only update produces a GIF frame, unpainted
+pixels reveal the terminal background, later text covers its cell, and the
+remaining image scrolls with the terminal.
 
 ## Consulting
 
