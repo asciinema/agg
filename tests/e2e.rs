@@ -1,6 +1,11 @@
 use std::fs::File;
 use std::io::BufReader;
 
+#[cfg(feature = "kitty-graphics")]
+use avt_kitty as avt;
+#[cfg(not(feature = "kitty-graphics"))]
+use avt_sixel as avt;
+
 fn render(path: &str, config: agg::Config) -> anyhow::Result<Vec<u8>> {
     let input = BufReader::new(File::open(path)?);
     let mut output = Vec::new();

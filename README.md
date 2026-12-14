@@ -139,26 +139,16 @@ remaining image scrolls with the terminal.
 ### Rendering and testing Kitty Graphics
 
 Both Swash and resvg can render Kitty Graphics placements in GIFs with the
-experimental `kitty-graphics` feature. The feature requires an `avt` checkout
-with `Image::kitty()`. The default build uses the pinned Sixel dependency.
-
-Save the following as a temporary Cargo config, replacing the example path with
-the absolute path to your `avt` checkout.
-
-```toml
-[patch."https://github.com/BDisp/avt.git"]
-avt = { path = "/path/to/avt" }
-```
-
-Run the commands from a scratch copy of `agg` to keep the local dependency
-resolution out of the working lockfile.
+experimental `kitty-graphics` feature. Enabling it selects the pinned revision
+from [avt #33](https://github.com/asciinema/avt/pull/33). The default build uses
+the pinned Sixel revision from [avt #31](https://github.com/asciinema/avt/pull/31).
 
 ```sh
-cargo --config /path/to/temporary.toml test --features kitty-graphics --test e2e renders_kitty
-cargo --config /path/to/temporary.toml run --features kitty-graphics -- \
+cargo test --locked --features kitty-graphics --test e2e renders_kitty
+cargo run --locked --features kitty-graphics -- \
   --renderer swash --font-dir fonts --font-family "JetBrains Mono" --font-size 20 \
   tests/fixtures/kitty.cast kitty-swash.gif
-cargo --config /path/to/temporary.toml run --features kitty-graphics -- \
+cargo run --locked --features kitty-graphics -- \
   --renderer resvg --font-dir fonts --font-family "JetBrains Mono" --font-size 20 \
   tests/fixtures/kitty.cast kitty-resvg.gif
 ```

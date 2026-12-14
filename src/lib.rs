@@ -1,3 +1,8 @@
+#[cfg(feature = "kitty-graphics")]
+extern crate avt_kitty as avt;
+#[cfg(not(feature = "kitty-graphics"))]
+extern crate avt_sixel as avt;
+
 mod asciicast;
 mod fonts;
 mod frames;
