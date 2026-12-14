@@ -36,6 +36,7 @@ Notable features:
 - color emoji rendering with support for Apple Color Emoji, Noto Color Emoji,
   and other common emoji fonts,
 - two selectable rendering backends: `swash` (default) and `resvg`,
+- Sixel graphics from asciicast output events in both rendering backends,
 - adjustable playback speed,
 - idle time limiting to skip periods of inactivity,
 - frame selection by time ranges, discrete positions, markers, percentages, and
@@ -119,6 +120,44 @@ test suite with `cargo test`.
 
 If you'd like to propose or submit any changes, please read the
 [contribution guidelines](CONTRIBUTING.md) first.
+
+### Testing Sixel graphics
+
+This branch pins the `avt` revision that provides the Sixel graphics API. Cargo
+fetches that revision when building or testing the project.
+
+```sh
+cargo test --test e2e renders_sixel
+cargo run -- --renderer swash tests/fixtures/sixel.cast sixel-swash.gif
+cargo run -- --renderer resvg tests/fixtures/sixel.cast sixel-resvg.gif
+```
+
+The regression checks that an image-only update produces a GIF frame, unpainted
+pixels reveal the terminal background, later text covers its cell, and the
+remaining image scrolls with the terminal.
+
+### Rendering and testing Kitty Graphics
+
+Both Swash and resvg can render Kitty Graphics placements in GIFs with the
+experimental `kitty-graphics` feature. Enabling it selects the pinned revision
+from [avt #33](https://github.com/asciinema/avt/pull/33). The default build uses
+the pinned Sixel revision from [avt #31](https://github.com/asciinema/avt/pull/31).
+
+```sh
+cargo test --locked --features kitty-graphics --test e2e renders_kitty
+cargo run --locked --features kitty-graphics -- \
+  --renderer swash --font-dir fonts --font-family "JetBrains Mono" --font-size 20 \
+  tests/fixtures/kitty.cast kitty-swash.gif
+cargo run --locked --features kitty-graphics -- \
+  --renderer resvg --font-dir fonts --font-family "JetBrains Mono" --font-size 20 \
+  tests/fixtures/kitty.cast kitty-resvg.gif
+```
+
+The two regressions check decoded GIF frames against the graphics-free
+`tests/fixtures/kitty-control.cast`. They cover cursor-relative placement,
+cropping, scaling, pixel offsets, transparency, stacking relative to text,
+scrolling, and placement deletion and reuse after a chunked upload. Omit
+`--test e2e renders_kitty` to run the full suite, including the Sixel regressions.
 
 ## Consulting
 

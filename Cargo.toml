@@ -23,9 +23,13 @@ include = [
 # MSRV
 rust-version = "1.86.0"
 
+[features]
+kitty-graphics = ["dep:avt-kitty"]
+
 [dependencies]
 anyhow = "1.0.102"
-avt = "0.19.0"
+avt-sixel = { package = "avt", git = "https://github.com/BDisp/avt.git", rev = "0e460ba9a464d19c651f4cdf0bbe3c4c69d115a3" }
+avt-kitty = { package = "avt", git = "https://github.com/BDisp/avt.git", rev = "58ad90989dda397e395aae3869b5064f88f4bd97", optional = true }
 clap = { version = "4.6.1", features = ["derive"] }
 env_logger = { version = "0.11.10", default-features = false }
 fontdb = "0.23.0"

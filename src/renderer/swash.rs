@@ -9,7 +9,9 @@ use swash::FontRef;
 use swash::scale::image::{Content, Image};
 use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 
-use crate::renderer::{Renderer, Settings, TextAttrs, color_to_rgb, text_attrs};
+use crate::renderer::{
+    RasterGrid, RasterLayer, Renderer, Settings, TextAttrs, color_to_rgb, text_attrs,
+};
 use crate::terminal::Snapshot;
 use crate::theme::Theme;
 
@@ -58,6 +60,7 @@ struct BoxLineGlyph {
 }
 
 pub struct SwashRenderer {
+    terminal_size: (usize, usize),
     font_families: Vec<String>,
     theme: Theme,
     pixel_width: usize,
@@ -176,6 +179,7 @@ impl SwashRenderer {
             font_db: settings.font_db,
             font_families: settings.font_families,
             theme: settings.theme,
+            terminal_size: (cols, rows),
             pixel_width: ((cols + 2) as f64 * col_width).round() as usize,
             pixel_height: ((rows + 1) as f64 * row_height).round() as usize,
             font_aa_levels: settings.font_aa_levels,
@@ -1234,6 +1238,8 @@ fn sextant_mask(cp: u32) -> Option<u8> {
 impl Renderer for SwashRenderer {
     fn render(&mut self, snapshot: &Snapshot) -> ImgVec<RGBA8> {
         let mut buf = self.new_frame();
+        let grid = self.raster_grid();
+        let pixel_size = self.pixel_size();
         let margin_l = self.col_width;
         let margin_t = (self.row_height / 2.0).round() as usize;
         let mut cells = Vec::new();
@@ -1268,9 +1274,25 @@ impl Renderer for SwashRenderer {
             }
         }
 
+        #[cfg(feature = "kitty-graphics")]
+        grid.composite(
+            &mut buf,
+            pixel_size,
+            &snapshot.images,
+            RasterLayer::BelowBackground,
+        );
+
         for cell in &cells {
             self.paint_background(&mut buf, cell.layout, &cell.attrs);
         }
+
+        #[cfg(feature = "kitty-graphics")]
+        grid.composite(
+            &mut buf,
+            pixel_size,
+            &snapshot.images,
+            RasterLayer::BelowText,
+        );
 
         for cell in &cells {
             self.paint_underline(&mut buf, cell.layout, cell.fg, cell.attrs.underline);
@@ -1291,7 +1313,21 @@ impl Renderer for SwashRenderer {
             }
         }
 
+        grid.composite(
+            &mut buf,
+            pixel_size,
+            &snapshot.images,
+            RasterLayer::AboveText,
+        );
         ImgVec::new(buf, self.pixel_width, self.pixel_height)
+    }
+
+    fn raster_grid(&self) -> RasterGrid {
+        RasterGrid {
+            origin: (self.col_width, (self.row_height / 2.0).round()),
+            advance: (self.col_width, self.row_height),
+            size: self.terminal_size,
+        }
     }
 
     fn pixel_size(&self) -> (usize, usize) {

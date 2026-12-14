@@ -9,7 +9,151 @@ use crate::theme::Theme;
 
 pub trait Renderer {
     fn render(&mut self, snapshot: &Snapshot) -> ImgVec<RGBA8>;
+    fn raster_grid(&self) -> RasterGrid;
     fn pixel_size(&self) -> (usize, usize);
+}
+
+/// Renderer-specific cell geometry, including the frame padding.
+pub struct RasterGrid {
+    origin: (f64, f64),
+    advance: (f64, f64),
+    size: (usize, usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RasterLayer {
+    #[cfg(feature = "kitty-graphics")]
+    BelowBackground,
+    #[cfg(feature = "kitty-graphics")]
+    BelowText,
+    AboveText,
+}
+
+fn raster_layer(image: &avt::Image) -> RasterLayer {
+    #[cfg(feature = "kitty-graphics")]
+    if let Some(kitty) = image.kitty() {
+        return match kitty.z_index {
+            z if z < i32::MIN / 2 => RasterLayer::BelowBackground,
+            z if z < 0 => RasterLayer::BelowText,
+            _ => RasterLayer::AboveText,
+        };
+    }
+    let _ = image;
+    RasterLayer::AboveText
+}
+
+struct RasterPlacement {
+    source: (usize, usize, usize, usize),
+    offset: (usize, usize),
+    size: (usize, usize),
+}
+
+impl RasterPlacement {
+    fn new(image: &avt::Image, cells: (usize, usize)) -> Self {
+        #[cfg(feature = "kitty-graphics")]
+        if let Some(kitty) = image.kitty() {
+            let (_, _, width, height) = kitty.source;
+            let (cols, rows) = kitty.cell_extent;
+            let (x, y) = kitty.offset;
+            let fit_width = cols.saturating_mul(cells.0).saturating_sub(x);
+            let fit_height = rows.saturating_mul(cells.1).saturating_sub(y);
+            let (width_from_height, height_from_width) = (
+                scale_dimension(fit_height, width, height),
+                scale_dimension(fit_width, height, width),
+            );
+            let (size, offset) = match (cols, rows) {
+                (0, 0) => ((width, height), (x, y)),
+                (_, 0) => ((fit_width, height_from_width), (x, y)),
+                (0, _) => ((width_from_height, fit_height), (x, y)),
+                _ => {
+                    let width = fit_width.min(width_from_height);
+                    let height = fit_height.min(height_from_width);
+                    (
+                        (width, height),
+                        (x + (fit_width - width) / 2, y + (fit_height - height) / 2),
+                    )
+                }
+            };
+            return Self {
+                source: kitty.source,
+                offset,
+                size,
+            };
+        }
+        let _ = cells;
+        Self {
+            source: (0, 0, image.width(), image.height()),
+            offset: (0, 0),
+            size: (image.width(), image.height()),
+        }
+    }
+}
+
+#[cfg(feature = "kitty-graphics")]
+fn scale_dimension(value: usize, numerator: usize, denominator: usize) -> usize {
+    let scaled = value as u128 * numerator as u128 / denominator as u128;
+    usize::try_from(scaled.max(1)).unwrap_or(usize::MAX)
+}
+
+impl RasterGrid {
+    pub fn cell_size(&self) -> (usize, usize) {
+        (
+            (self.advance.0.round() as usize).max(1),
+            (self.advance.1.round() as usize).max(1),
+        )
+    }
+
+    fn pixel_at(&self, col: usize, row: usize) -> (usize, usize) {
+        (
+            (self.origin.0 + col as f64 * self.advance.0).round() as usize,
+            (self.origin.1 + row as f64 * self.advance.1).round() as usize,
+        )
+    }
+
+    fn composite(
+        &self,
+        buf: &mut [RGBA8],
+        (stride, frame_height): (usize, usize),
+        images: &[avt::Image],
+        layer: RasterLayer,
+    ) {
+        let (cell_width, cell_height) = self.cell_size();
+        let (right, bottom) = self.pixel_at(self.size.0, self.size.1);
+        let right = right.min(stride);
+        let bottom = bottom.min(frame_height);
+
+        // Both renderers start with an opaque terminal background. Paint in
+        // avt's z-order. The occlusion mask applies only to Sixel.
+        for image in images.iter().filter(|image| raster_layer(image) == layer) {
+            let placement = RasterPlacement::new(image, (cell_width, cell_height));
+            let (src_x, src_y, src_width, src_height) = placement.source;
+            let (dst_width, dst_height) = placement.size;
+            let (left, top) = self.pixel_at(image.col, image.row);
+            let left = left.saturating_add(placement.offset.0);
+            let top = top.saturating_add(placement.offset.1);
+            let width = dst_width.min(right.saturating_sub(left));
+            let height = dst_height.min(bottom.saturating_sub(top));
+
+            for y in 0..height {
+                let src_row = (src_y + y * src_height / dst_height) * image.width();
+                for x in 0..width {
+                    let src = image.pixels()[src_row + src_x + x * src_width / dst_width];
+                    if src.a == 0 || image.is_occluded(x / cell_width, y / cell_height) {
+                        continue;
+                    }
+                    let dst = &mut buf[(top + y) * stride + left + x];
+                    let alpha = u16::from(src.a);
+                    let blend = |src: u8, dst: u8| {
+                        ((u16::from(src) * alpha + u16::from(dst) * (255 - alpha) + 127) / 255)
+                            as u8
+                    };
+                    dst.r = blend(src.r, dst.r);
+                    dst.g = blend(src.g, dst.g);
+                    dst.b = blend(src.b, dst.b);
+                }
+            }
+        }
+    }
 }
 
 pub struct Settings {
@@ -849,10 +993,14 @@ mod tests {
 
     fn render<R: Renderer>(
         renderer: &mut R,
-        lines: Vec<avt::Line>,
+        lines: Vec<avt::Row>,
         cursor: Option<(usize, usize)>,
     ) -> ImgVec<RGBA8> {
-        renderer.render(&Snapshot { lines, cursor })
+        renderer.render(&Snapshot {
+            lines,
+            cursor,
+            images: Vec::new(),
+        })
     }
 
     fn settings(bold_is_bright: bool) -> Settings {
@@ -920,16 +1068,16 @@ mod tests {
             .unwrap()
     }
 
-    fn terminal_lines() -> Vec<avt::Line> {
+    fn terminal_lines() -> Vec<avt::Row> {
         lines_for(SEED)
     }
 
-    fn lines_for(input: &str) -> Vec<avt::Line> {
+    fn lines_for(input: &str) -> Vec<avt::Row> {
         let mut terminal = avt::Terminal::new(COLS, ROWS).unwrap();
 
         terminal.feed(input);
 
-        terminal.screen().visible_lines().cloned().collect()
+        terminal.screen().visible_rows().cloned().collect()
     }
 
     fn cell_pixel(
