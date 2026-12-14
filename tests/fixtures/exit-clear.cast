@@ -1,0 +1,6 @@
+{"version":2,"width":24,"height":6}
+[0,"o","\u001b[?25lStart"]
+[1,"o","\u001b[2J\u001b[H"]
+[2,"o","Ready"]
+[3,"m","shutdown"]
+[3,"o","\u001b[2J\u001b[H"]

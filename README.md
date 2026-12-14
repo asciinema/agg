@@ -120,6 +120,20 @@ test suite with `cargo test`.
 If you'd like to propose or submit any changes, please read the
 [contribution guidelines](CONTRIBUTING.md) first.
 
+### Excluding terminal cleanup from a loop
+
+If a recording clears the screen on exit, use `--end-before` to exclude events
+at and after the cleanup position. It accepts the same positions as `--select`,
+so you can pass an adjusted timestamp or a marker at the start of cleanup.
+
+```sh
+agg --end-before 12.5 session.cast loop.gif
+agg --end-before marker:shutdown session.cast loop.gif
+```
+
+Earlier clears and image deletions are replayed as recorded. If you also use
+`--select`, its positions resolve against the shortened recording.
+
 ## Consulting
 
 If you're interested in customization of agg or any other asciinema component to

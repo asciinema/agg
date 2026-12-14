@@ -28,6 +28,14 @@ pub enum TimelinePosition {
     EventIndex(usize),
 }
 
+impl FromStr for TimelinePosition {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        parse_position(s)
+    }
+}
+
 /// The default selection is the whole recording.
 impl Default for SelectionSpec {
     fn default() -> Self {

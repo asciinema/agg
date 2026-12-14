@@ -68,7 +68,7 @@ pub fn resolve(spec: &SelectionSpec, summary: &timeline::Summary) -> Result<Sele
     }
 }
 
-fn resolve_position(position: &TimelinePosition, summary: &timeline::Summary) -> Result<f64> {
+pub fn resolve_position(position: &TimelinePosition, summary: &timeline::Summary) -> Result<f64> {
     match position {
         TimelinePosition::Time(t) => {
             if *t > summary.duration() {

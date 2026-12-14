@@ -81,6 +81,37 @@ fn renders_valid_gif_with_resvg() {
 }
 
 #[test]
+fn excludes_exit_clear_and_preserves_a_clear_during_playback() {
+    let path = "tests/fixtures/exit-clear.cast";
+    let untrimmed = decode(&render(path, config()).unwrap());
+    assert_eq!(untrimmed.delays, vec![100, 100, 100, 300]);
+
+    let reference = render(
+        path,
+        agg::Config {
+            selection: "..2".parse().unwrap(),
+            ..config()
+        },
+    )
+    .unwrap();
+
+    for cutoff in ["3", "marker:shutdown"] {
+        let trimmed = render(
+            path,
+            agg::Config {
+                end_before: Some(cutoff.parse().unwrap()),
+                ..config()
+            },
+        )
+        .unwrap();
+        let info = decode(&trimmed);
+        assert_eq!(info.repeat, gif::Repeat::Infinite);
+        assert_eq!(info.delays, vec![100, 100, 300]);
+        assert_eq!(trimmed, reference);
+    }
+}
+
+#[test]
 fn rejects_invalid_terminal_size() {
     let cast = r#"{"version": 2, "width": 0, "height": 24}"#;
     let mut output = Vec::new();
