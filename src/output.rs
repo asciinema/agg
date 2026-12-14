@@ -85,6 +85,7 @@ mod tests {
         Frame {
             time,
             snapshot: Snapshot {
+                images: Vec::new(),
                 lines: Vec::new(),
                 cursor: Some((tag, 0)),
             },

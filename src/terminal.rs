@@ -10,20 +10,22 @@ pub fn feed_str(terminal: &mut Terminal, data: &str) {
 
 #[derive(Clone)]
 pub struct Snapshot {
-    pub lines: Vec<avt::Line>,
+    pub lines: Vec<avt::Row>,
+    pub images: Vec<avt::Image>,
     pub cursor: Option<(usize, usize)>,
 }
 
 impl Snapshot {
     pub fn from_terminal(terminal: &Terminal) -> Self {
         Snapshot {
-            lines: terminal.screen().visible_lines().cloned().collect(),
+            lines: terminal.screen().visible_rows().cloned().collect(),
+            images: terminal.images().to_vec(),
             cursor: terminal.cursor().position(),
         }
     }
 
     pub fn same_visual(&self, other: &Snapshot) -> bool {
-        self.lines == other.lines && self.cursor == other.cursor
+        self.lines == other.lines && self.cursor == other.cursor && self.images == other.images
     }
 }
 

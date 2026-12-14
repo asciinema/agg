@@ -3,7 +3,7 @@ use std::{fmt::Write, sync::Arc};
 use imgref::ImgVec;
 use rgb::{FromSlice, RGBA8};
 
-use super::{Renderer, Settings, TextAttrs, color_to_rgb, text_attrs};
+use super::{RasterGrid, Renderer, Settings, TextAttrs, color_to_rgb, text_attrs};
 use crate::terminal::Snapshot;
 use crate::theme::Theme;
 
@@ -13,6 +13,7 @@ pub struct ResvgRenderer<'a> {
     pixel_width: usize,
     pixel_height: usize,
     char_width: f64,
+    col_width: f64,
     row_height: f64,
     options: usvg::Options<'a>,
     transform: tiny_skia::Transform,
@@ -229,6 +230,7 @@ impl<'a> ResvgRenderer<'a> {
             pixel_width,
             pixel_height,
             char_width,
+            col_width: font_size * 0.6,
             row_height,
             options,
             transform,
@@ -285,7 +287,7 @@ impl<'a> ResvgRenderer<'a> {
         self.char_width * width as f64
     }
 
-    fn svg_for_frame(&self, lines: &[avt::Line], cursor: Option<(usize, usize)>) -> String {
+    fn svg_for_frame(&self, lines: &[avt::Row], cursor: Option<(usize, usize)>) -> String {
         let mut svg = self.header.clone();
         self.push_lines(&mut svg, lines, cursor);
         svg.push_str(Self::footer());
@@ -293,7 +295,7 @@ impl<'a> ResvgRenderer<'a> {
         svg
     }
 
-    fn push_lines(&self, svg: &mut String, lines: &[avt::Line], cursor: Option<(usize, usize)>) {
+    fn push_lines(&self, svg: &mut String, lines: &[avt::Row], cursor: Option<(usize, usize)>) {
         self.push_background(svg, lines, cursor);
         self.push_text(svg, lines, cursor);
     }
@@ -301,7 +303,7 @@ impl<'a> ResvgRenderer<'a> {
     fn push_background(
         &self,
         svg: &mut String,
-        lines: &[avt::Line],
+        lines: &[avt::Row],
         cursor: Option<(usize, usize)>,
     ) {
         svg.push_str(r#"<g style="shape-rendering: optimizeSpeed">"#);
@@ -345,7 +347,7 @@ impl<'a> ResvgRenderer<'a> {
         svg.push_str("</g>");
     }
 
-    fn push_text(&self, svg: &mut String, lines: &[avt::Line], cursor: Option<(usize, usize)>) {
+    fn push_text(&self, svg: &mut String, lines: &[avt::Row], cursor: Option<(usize, usize)>) {
         svg.push_str(r#"<text class="default-text-fill">"#);
 
         for (row, line) in lines.iter().enumerate() {
@@ -403,7 +405,17 @@ impl<'a> Renderer for ResvgRenderer<'a> {
         resvg::render(&tree, self.transform, &mut pixmap.as_mut());
         let buf = pixmap.take().as_rgba().to_vec();
 
-        ImgVec::new(buf, self.pixel_width, self.pixel_height)
+        let mut frame = ImgVec::new(buf, self.pixel_width, self.pixel_height);
+        self.raster_grid().composite(&mut frame, &snapshot.images);
+        frame
+    }
+
+    fn raster_grid(&self) -> RasterGrid {
+        RasterGrid {
+            origin: (self.col_width, self.row_height / 2.0),
+            advance: (self.col_width, self.row_height),
+            size: self.terminal_size,
+        }
     }
 
     fn pixel_size(&self) -> (usize, usize) {

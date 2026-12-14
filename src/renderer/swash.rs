@@ -9,7 +9,7 @@ use swash::FontRef;
 use swash::scale::image::{Content, Image};
 use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 
-use crate::renderer::{Renderer, Settings, TextAttrs, color_to_rgb, text_attrs};
+use crate::renderer::{RasterGrid, Renderer, Settings, TextAttrs, color_to_rgb, text_attrs};
 use crate::terminal::Snapshot;
 use crate::theme::Theme;
 
@@ -58,6 +58,7 @@ struct BoxLineGlyph {
 }
 
 pub struct SwashRenderer {
+    terminal_size: (usize, usize),
     font_families: Vec<String>,
     theme: Theme,
     pixel_width: usize,
@@ -176,6 +177,7 @@ impl SwashRenderer {
             font_db: settings.font_db,
             font_families: settings.font_families,
             theme: settings.theme,
+            terminal_size: (cols, rows),
             pixel_width: ((cols + 2) as f64 * col_width).round() as usize,
             pixel_height: ((rows + 1) as f64 * row_height).round() as usize,
             font_aa_levels: settings.font_aa_levels,
@@ -1291,7 +1293,17 @@ impl Renderer for SwashRenderer {
             }
         }
 
-        ImgVec::new(buf, self.pixel_width, self.pixel_height)
+        let mut frame = ImgVec::new(buf, self.pixel_width, self.pixel_height);
+        self.raster_grid().composite(&mut frame, &snapshot.images);
+        frame
+    }
+
+    fn raster_grid(&self) -> RasterGrid {
+        RasterGrid {
+            origin: (self.col_width, (self.row_height / 2.0).round()),
+            advance: (self.col_width, self.row_height),
+            size: self.terminal_size,
+        }
     }
 
     fn pixel_size(&self) -> (usize, usize) {
